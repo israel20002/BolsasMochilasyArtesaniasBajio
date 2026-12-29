@@ -2,21 +2,28 @@ name: Keep Render & Supabase Awake
 
 on:
   schedule:
-    # Ejecuta cada 10 minutos para evitar el spin-down de Render Free (15 min)
-    # y la pausa automática de Supabase Free (7 días sin consultas SQL).
-    - cron: "*/10 * * * *"
+    # Respaldo diario silencioso (el ping cada 10 min corre desde cron-job.org/UptimeRobot
+    # para evitar los retrasos del cron de GitHub Actions y alertas falsas).
+    - cron: "0 14 * * *"
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping backend health endpoint
+      - name: Ping backend health endpoint (with cold-start retries)
         run: |
-          status=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 60 "https://bolsasmochilasyartesaniasbajio.onrender.com/api/health")
-          echo "HTTP $status"
-          cat /tmp/health.json
-          echo ""
-          if [ "$status" -ne 200 ]; then
-            exit 1
-          fi
+          for attempt in 1 2 3 4; do
+            status=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 60 "https://bolsasmochilasyartesaniasbajio.onrender.com/api/health" || echo "000")
+            echo "Attempt $attempt: HTTP $status"
+            cat /tmp/health.json 2>/dev/null || true
+            echo ""
+            if [ "$status" -eq 200 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "Render puede estar despertando; reintentando en 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
